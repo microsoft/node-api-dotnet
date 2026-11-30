@@ -42,6 +42,30 @@ public class JSErrorTests
     }
 
     [Theory]
+    [InlineData(napi_status.napi_pending_exception, false)]
+    [InlineData(napi_status.napi_closing, false)]
+    [InlineData(napi_status.napi_pending_exception, true)]
+    [InlineData(napi_status.napi_closing, true)]
+    public void ThrowErrorFallsBackWhenNodeApiCallFailsDuringErrorConstruction(
+        napi_status failureStatus, bool failDuringStackAugmentation)
+    {
+        var runtime = new ErrorConstructionStatusRuntime(
+            failureStatus, failDuringStackAugmentation);
+        napi_env env = new(Environment.CurrentManagedThreadId);
+        using var scope = new JSValueScope(
+            failDuringStackAugmentation ? JSValueScopeType.Module : JSValueScopeType.NoContext,
+            env,
+            runtime,
+            new MockJSRuntime.SynchronizationContext());
+
+        JSError.ThrowError(new InvalidOperationException("test error"));
+
+        Assert.Equal(1, runtime.ThrowErrorCallCount);
+        Assert.Null(runtime.LastErrorCode);
+        Assert.Equal("test error", runtime.LastErrorMessage);
+    }
+
+    [Theory]
     [InlineData(napi_status.napi_ok, true)]
     [InlineData(napi_status.napi_pending_exception, false)]
     [InlineData(napi_status.napi_closing, false)]
@@ -114,6 +138,50 @@ public class JSErrorTests
             LastErrorCode = code;
             LastErrorMessage = message;
             return _fallbackStatus;
+        }
+    }
+
+    private sealed class ErrorConstructionStatusRuntime : MockJSRuntime
+    {
+        private readonly napi_status _failureStatus;
+        private readonly bool _failDuringStackAugmentation;
+
+        public ErrorConstructionStatusRuntime(
+            napi_status failureStatus, bool failDuringStackAugmentation)
+        {
+            _failureStatus = failureStatus;
+            _failDuringStackAugmentation = failDuringStackAugmentation;
+        }
+
+        public int ThrowErrorCallCount { get; private set; }
+        public string? LastErrorCode { get; private set; }
+        public string? LastErrorMessage { get; private set; }
+
+        public override napi_status IsExceptionPending(napi_env env, out bool result)
+        {
+            result = false;
+            return napi_status.napi_ok;
+        }
+
+        public override napi_status CreateError(
+            napi_env env, napi_value code, napi_value msg, out napi_value result)
+        {
+            result = new napi_value(1);
+            return _failDuringStackAugmentation ? napi_status.napi_ok : _failureStatus;
+        }
+
+        public override napi_status GetGlobal(napi_env env, out napi_value result)
+        {
+            result = default;
+            return _failDuringStackAugmentation ? _failureStatus : napi_status.napi_ok;
+        }
+
+        public override napi_status ThrowError(napi_env env, string? code, string message)
+        {
+            ThrowErrorCallCount++;
+            LastErrorCode = code;
+            LastErrorMessage = message;
+            return napi_status.napi_ok;
         }
     }
 }

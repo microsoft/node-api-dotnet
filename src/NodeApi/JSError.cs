@@ -288,6 +288,7 @@ public struct JSError
         try
         {
             // Do not construct a JSError object here, because that would require a runtime context.
+            using var fatalScope = new FatalIfFailedScope();
             error = CreateErrorValueForException(exception, message);
         }
         catch (JSException)
