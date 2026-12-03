@@ -42,8 +42,15 @@ public static class NodeApiStatusExtensions
             return;
 
         if (JSError.FatalIfFailedScope.IsFatal)
+        {
+            // Avoid recursively constructing a JSError when error construction itself fails
+            // during teardown. The original pending exception is still captured outside this scope.
+            if (status is napi_status.napi_pending_exception or napi_status.napi_closing)
+                throw new JSException($"Failed Node-API call with status {status}.");
+
             JSError.Fatal(
                 "Failed while handling error", memberName, sourceFilePath, sourceLineNumber);
+        }
 
         throw new JSException(
             new JSError($"Error in {memberName} at {sourceFilePath}:{sourceLineNumber}"));
