@@ -5,7 +5,20 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+      security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
     schedule:
       interval: "weekly"
     cooldown:
       default-days: 7
+  # Security updates only: a limit of 0 turns off version updates for /docs.
+  - package-ecosystem: "npm"
+    directory: "/docs"
+    groups:
+      security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
