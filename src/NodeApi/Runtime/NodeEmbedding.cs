@@ -129,15 +129,34 @@ public sealed class NodeEmbedding
         throw new DllNotFoundException("The JSRuntime cannot locate the libnode shared library.");
     }
 
+    /// <summary>
+    /// Gets the handle of the library that the runtime was initialized with.
+    /// </summary>
+    internal static nint LibNodeHandle { get; private set; }
+
     public static void Initialize(string? libNodePath)
+    {
+        ThrowIfInitialized();
+        Initialize(libNodePath is null ? LoadDefaultLibNode() : NativeLibrary.Load(libNodePath));
+    }
+
+    /// <summary>
+    /// Initializes the runtime with a library that is already loaded.
+    /// </summary>
+    internal static void Initialize(nint libNodeHandle)
+    {
+        ThrowIfInitialized();
+        s_jsRuntime = new NodejsRuntime(libNodeHandle);
+        LibNodeHandle = libNodeHandle;
+    }
+
+    private static void ThrowIfInitialized()
     {
         if (s_jsRuntime != null)
         {
             throw new InvalidOperationException(
                 "The JSRuntime can be initialized only once per process.");
         }
-        nint libnodeHandle = libNodePath is null ? LoadDefaultLibNode() : NativeLibrary.Load(libNodePath);
-        s_jsRuntime = new NodejsRuntime(libnodeHandle);
     }
 
     public delegate void ConfigurePlatformCallback(node_embedding_platform_config platformConfig);

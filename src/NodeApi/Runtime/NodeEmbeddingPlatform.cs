@@ -14,10 +14,13 @@ using static NodejsRuntime;
 /// Only one Node.js platform instance can be created per process. Once the platform is disposed,
 /// another platform instance cannot be re-initialized. One or more
 /// <see cref="NodeEmbeddingThreadRuntime" /> instances may be created using the platform.
+/// Use <see cref="GetOrCreate" /> where another .NET Framework AppDomain or AssemblyLoadContext in
+/// the process might have created it already.
 /// </remarks>
 public sealed class NodeEmbeddingPlatform : IDisposable
 {
-    private node_embedding_platform _platform;
+    private readonly node_embedding_platform _platform;
+    private bool _isShared; // A shared platform is not deleted: others may be using it.
 
     public static explicit operator node_embedding_platform(NodeEmbeddingPlatform platform)
         => platform._platform;
@@ -30,12 +33,12 @@ public sealed class NodeEmbeddingPlatform : IDisposable
     /// loaded in the current process.</exception>
     public NodeEmbeddingPlatform(NodeEmbeddingPlatformSettings? settings)
     {
-        if (Current != null)
+        using var processLock = NodeEmbeddingProcessPlatform.Lock();
+        if (Current != null || NodeEmbeddingProcessPlatform.Get() != null)
         {
             throw new InvalidOperationException(
                 "Only one Node.js platform instance per process is allowed.");
         }
-        Current = this;
         Initialize(settings?.LibNodePath);
 
         using FunctorRef<node_embedding_platform_configure_callback> functorRef =
@@ -46,6 +49,48 @@ public sealed class NodeEmbeddingPlatform : IDisposable
             functorRef.Data,
             out _platform)
             .ThrowIfFailed();
+        Current = this;
+        NodeEmbeddingProcessPlatform.Set(_platform.Handle, LibNodeHandle);
+    }
+
+    /// <summary>
+    /// Attaches to the platform that another copy of this library created in the process.
+    /// </summary>
+    private NodeEmbeddingPlatform(nint platform, nint libnode)
+    {
+        Initialize(libnode);
+        _platform = new node_embedding_platform(platform);
+        Current = this;
+    }
+
+    /// <summary>
+    /// Gets the Node.js platform of the current process, creating it if there is none yet.
+    /// </summary>
+    /// <param name="settings">Optional platform settings. They are used only if the platform is
+    /// created by this call.</param>
+    /// <returns>The platform, which lasts as long as the process: disposing it has no effect.
+    /// </returns>
+    /// <remarks>
+    /// Unlike <see cref="Current" />, this finds a platform that was created in another .NET
+    /// Framework AppDomain or AssemblyLoadContext, even one that has been unloaded. Each of them
+    /// must dispose the runtimes it created before it is unloaded.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The platform of the current process was
+    /// disposed.</exception>
+    public static NodeEmbeddingPlatform GetOrCreate(NodeEmbeddingPlatformSettings? settings = null)
+    {
+        using var processLock = NodeEmbeddingProcessPlatform.Lock();
+        (nint Platform, nint LibNode)? existing = NodeEmbeddingProcessPlatform.Get();
+        if (existing?.Platform == 0)
+        {
+            throw new InvalidOperationException(
+                "The Node.js platform instance of this process was disposed.");
+        }
+
+        NodeEmbeddingPlatform platform = Current ??
+            (existing is { } found ? new(found.Platform, found.LibNode) : new(settings));
+        platform._isShared = true;
+        return platform;
     }
 
     public node_embedding_platform Handle => _platform;
@@ -56,18 +101,22 @@ public sealed class NodeEmbeddingPlatform : IDisposable
     public bool IsDisposed { get; private set; }
 
     /// <summary>
-    /// Gets the Node.js platform instance for the current process, or null if not initialized.
+    /// Gets the Node.js platform instance that was created or attached to in the current AppDomain
+    /// or AssemblyLoadContext, or null if there is none.
     /// </summary>
     public static NodeEmbeddingPlatform? Current { get; private set; }
 
     /// <summary>
     /// Disposes the platform. After disposal, another platform instance may not be initialized
-    /// in the current process.
+    /// in the current process. This has no effect on a platform that <see cref="GetOrCreate" /> has
+    /// returned.
     /// </summary>
     public void Dispose()
     {
-        if (IsDisposed) return;
+        using var processLock = NodeEmbeddingProcessPlatform.Lock();
+        if (IsDisposed || _isShared) return;
         IsDisposed = true;
+        NodeEmbeddingProcessPlatform.Set(0, LibNodeHandle);
         NodeEmbedding.JSRuntime.EmbeddingDeletePlatform(_platform);
     }
 
