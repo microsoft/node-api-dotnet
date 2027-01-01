@@ -64,12 +64,6 @@ or
 [`NodeEmbeddingThreadRuntime`](../reference/dotnet/Microsoft.JavaScript.NodeApi.Runtime/NodeEmbeddingThreadRuntime)
 instances may be created and disposed.
 
-Static variables are not shared between .NET Framework AppDomains, or between
-AssemblyLoadContexts that each load their own copy of the library. Where more than one of them may
-use Node.js in the same process, as when ASP.NET restarts an application in a new AppDomain, get
-the platform from `NodeEmbeddingPlatform.GetOrCreate()` instead of the constructor. It returns the
-platform the process already has, or creates it. Dispose an AppDomain's runtimes before unloading it.
-
 The directory provided to the
 [`NodeEmbeddingThreadRuntime`](../reference/dotnet/Microsoft.JavaScript.NodeApi.Runtime/NodeEmbeddingThreadRuntime)
 instance is the base for package resolution. Any packages or modules imported in the next step must
